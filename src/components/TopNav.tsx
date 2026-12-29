@@ -42,7 +42,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           className="flex items-center gap-1.5 hover:text-amber-300 transition-colors whitespace-nowrap cursor-pointer"
         >
           <Map className="w-4 h-4 text-emerald-400" />
-          <span>Niveles</span>
+          <span>Mapa</span>
         </button>
 
         <button

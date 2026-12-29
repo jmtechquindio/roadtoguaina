@@ -1,5 +1,6 @@
 import React from 'react';
 import { Play, Map, BookOpen, Compass, Waves, Shield, Award } from 'lucide-react';
+import coverImage from '../assets/images/road_to_guainia_cover_1791085865118.jpg';
 
 interface TitleScreenProps {
   onStartGame: () => void;
@@ -19,7 +20,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Background Hero Image with Dark Gradient Scrim */}
       <div className="absolute inset-0 z-0">
         <img
-          src="/src/assets/images/road_to_guainia_cover_1791085865118.jpg"
+          src={coverImage}
           alt="Cerros de Mavecure y la barca amazónica"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover object-center scale-105 transition-transform duration-1000 ease-out"
@@ -66,7 +67,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             className="w-full sm:w-auto py-3 px-5 text-sm font-semibold bg-[#12281e]/90 hover:bg-[#1a382b] border border-[#234d38] text-slate-200 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-2 backdrop-blur-xs"
           >
             <Map className="w-4 h-4 text-emerald-400" />
-            <span>Elegir Nivel</span>
+            <span>Mapa de Niveles</span>
           </button>
         </div>
 
