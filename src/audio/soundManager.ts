@@ -1,15 +1,32 @@
 /**
- * Procedural Web Audio API sound synthesizer for Road to Guainía.
+ * Procedural Web Audio API sound synthesizer & music engine for Road to Guainía.
+ * Includes unique themes for the Intro and all 10 levels.
  * Requires no external audio files, works offline, low latency.
  */
+
+import { MUSIC_TRACKS, MusicTrack } from './musicTracks';
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
 
 class SoundManager {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
   private ambientGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private ambientRunning: boolean = false;
   private noiseNode: AudioBufferSourceNode | null = null;
+  private shakerBuffer: AudioBuffer | null = null;
+
+  // Music sequencer state
+  private desiredTrackId: number | 'intro' | null = null;
+  private activeTrack: MusicTrack | null = null;
+  private musicTimer: number | null = null;
+  private nextNoteTime: number = 0;
+  private currentStep: number = 0;
+  private isMusicPaused: boolean = false;
 
   constructor() {
     // AudioContext will be initialized on first user gesture
@@ -20,24 +37,286 @@ class SoundManager {
       const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtxClass();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(0.7, this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : 0.75, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      this.musicGain.connect(this.masterGain);
+
+      // Pre-build reusable short noise buffer for shakers
+      const shakerLen = Math.floor(this.ctx.sampleRate * 0.08);
+      this.shakerBuffer = this.ctx.createBuffer(1, shakerLen, this.ctx.sampleRate);
+      const sd = this.shakerBuffer.getChannelData(0);
+      for (let i = 0; i < shakerLen; i++) {
+        sd[i] = Math.random() * 2 - 1;
+      }
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {
+        // Ignore autoplay rejection until user gesture
+      });
+    }
+  }
+
+  public unlockAudio() {
+    this.initContext();
+    if (this.ctx && this.ctx.state === 'running' && this.desiredTrackId !== null && !this.musicTimer) {
+      this.startMusicScheduler(this.desiredTrackId);
     }
   }
 
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : 0.7, this.ctx.currentTime);
+      this.masterGain.gain.setTargetAtTime(this.isMuted ? 0 : 0.75, this.ctx.currentTime, 0.04);
+    }
+    if (!this.isMuted && this.desiredTrackId !== null && !this.musicTimer) {
+      this.startMusicScheduler(this.desiredTrackId);
     }
     return this.isMuted;
   }
 
   public getMuted(): boolean {
     return this.isMuted;
+  }
+
+  public getCurrentTrackTitle(): string | null {
+    return this.activeTrack ? this.activeTrack.title : null;
+  }
+
+  public playMusic(trackId: number | 'intro') {
+    this.desiredTrackId = trackId;
+    this.isMusicPaused = false;
+
+    const targetTrack = MUSIC_TRACKS[String(trackId)] || MUSIC_TRACKS.intro;
+
+    // If same track is already running, just restore full volume
+    if (this.activeTrack?.id === targetTrack.id && this.musicTimer !== null && this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(targetTrack.musicVolume, this.ctx.currentTime, 0.15);
+      return;
+    }
+
+    try {
+      this.initContext();
+      if (!this.ctx || this.ctx.state !== 'running') {
+        // Will start automatically on unlockAudio() after first user gesture
+        this.activeTrack = targetTrack;
+        return;
+      }
+      this.startMusicScheduler(trackId);
+    } catch {
+      this.activeTrack = targetTrack;
+    }
+  }
+
+  private startMusicScheduler(trackId: number | 'intro') {
+    this.stopMusicTimerOnly();
+    if (!this.ctx || !this.musicGain) return;
+
+    const track = MUSIC_TRACKS[String(trackId)] || MUSIC_TRACKS.intro;
+    this.activeTrack = track;
+    this.currentStep = 0;
+    this.nextNoteTime = this.ctx.currentTime + 0.06;
+
+    const vol = this.isMusicPaused ? track.musicVolume * 0.25 : track.musicVolume;
+    this.musicGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.musicGain.gain.setValueAtTime(Math.max(0.0001, this.musicGain.gain.value), this.ctx.currentTime);
+    this.musicGain.gain.linearRampToValueAtTime(vol, this.ctx.currentTime + 0.45);
+
+    const lookaheadMs = 25;
+    const scheduleAheadSec = 0.14;
+
+    this.musicTimer = window.setInterval(() => {
+      if (!this.ctx || !this.activeTrack || !this.musicGain) return;
+      if (this.ctx.state !== 'running') return;
+
+      const eighthSec = 60 / this.activeTrack.bpm / 2;
+      while (this.nextNoteTime < this.ctx.currentTime + scheduleAheadSec) {
+        this.scheduleStep(this.activeTrack, this.currentStep, this.nextNoteTime, eighthSec);
+        this.nextNoteTime += eighthSec;
+        this.currentStep = (this.currentStep + 1) % 32; // 4 bars × 8 eighth notes
+      }
+    }, lookaheadMs);
+  }
+
+  private stopMusicTimerOnly() {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  public setMusicPaused(paused: boolean) {
+    this.isMusicPaused = paused;
+    if (this.ctx && this.musicGain && this.activeTrack) {
+      const target = paused ? this.activeTrack.musicVolume * 0.25 : this.activeTrack.musicVolume;
+      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.15);
+    }
+  }
+
+  public stopMusic() {
+    this.desiredTrackId = null;
+    this.stopMusicTimerOnly();
+    if (this.ctx && this.musicGain) {
+      const now = this.ctx.currentTime;
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setTargetAtTime(0.0001, now, 0.2);
+    }
+    this.activeTrack = null;
+  }
+
+  private scheduleStep(track: MusicTrack, globalStep: number, time: number, eighthSec: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const bar = Math.floor(globalStep / 8) % track.chords.length;
+    const stepInBar = globalStep % 8;
+
+    // 1. Pad chord & bass at start of every bar
+    if (stepInBar === 0) {
+      const barDur = eighthSec * 8;
+      const chord = track.chords[bar];
+      chord.forEach((midi, idx) => {
+        if (!this.ctx || !this.musicGain) return;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(midiToFreq(midi), time);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(track.padFilterHz, time);
+
+        gain.gain.setValueAtTime(0.0001, time);
+        gain.gain.linearRampToValueAtTime(idx === 0 ? 0.08 : 0.045, time + 0.35);
+        gain.gain.setValueAtTime(idx === 0 ? 0.075 : 0.04, time + barDur - 0.45);
+        gain.gain.linearRampToValueAtTime(0.0001, time + barDur + 0.15);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.musicGain);
+        osc.start(time);
+        osc.stop(time + barDur + 0.2);
+      });
+
+      // Warm bass root note
+      const bassNote = track.bass[bar];
+      if (bassNote) {
+        const bOsc = this.ctx.createOscillator();
+        const bGain = this.ctx.createGain();
+        bOsc.type = 'triangle';
+        bOsc.frequency.setValueAtTime(midiToFreq(bassNote), time);
+        bGain.gain.setValueAtTime(0.0001, time);
+        bGain.gain.linearRampToValueAtTime(0.18, time + 0.04);
+        bGain.gain.exponentialRampToValueAtTime(0.001, time + barDur * 0.9);
+        bOsc.connect(bGain);
+        bGain.connect(this.musicGain);
+        bOsc.start(time);
+        bOsc.stop(time + barDur * 0.95);
+      }
+    }
+
+    // 2. Wooden marimba / kalimba arpeggio
+    const arpNote = track.arpeggio[bar]?.[stepInBar] || 0;
+    if (arpNote > 0) {
+      const mOsc = this.ctx.createOscillator();
+      const mGain = this.ctx.createGain();
+      const mFilter = this.ctx.createBiquadFilter();
+      mOsc.type = track.marimbaType;
+      mOsc.frequency.setValueAtTime(midiToFreq(arpNote), time);
+
+      mFilter.type = 'lowpass';
+      mFilter.frequency.setValueAtTime(1900, time);
+
+      const accent = stepInBar % 4 === 0 ? 0.13 : 0.085;
+      mGain.gain.setValueAtTime(0.0001, time);
+      mGain.gain.linearRampToValueAtTime(accent, time + 0.01);
+      mGain.gain.exponentialRampToValueAtTime(0.0008, time + Math.max(0.28, eighthSec * 1.9));
+
+      mOsc.connect(mFilter);
+      mFilter.connect(mGain);
+      mGain.connect(this.musicGain);
+      mOsc.start(time);
+      mOsc.stop(time + Math.max(0.32, eighthSec * 2.0));
+    }
+
+    // 3. Expressive flute melody
+    const barMelody = track.melody[bar] || [];
+    for (const noteEvt of barMelody) {
+      if (noteEvt.step === stepInBar) {
+        const dur = noteEvt.durSteps * eighthSec;
+        const fOsc = this.ctx.createOscillator();
+        const fFilter = this.ctx.createBiquadFilter();
+        const fGain = this.ctx.createGain();
+        fOsc.type = track.fluteType;
+        fOsc.frequency.setValueAtTime(midiToFreq(noteEvt.note), time);
+
+        // Subtle vibrato
+        const lfo = this.ctx.createOscillator();
+        const lfoGain = this.ctx.createGain();
+        lfo.frequency.setValueAtTime(5.2, time);
+        lfoGain.gain.setValueAtTime(3.2, time);
+        lfo.connect(lfoGain);
+        lfoGain.connect(fOsc.frequency);
+
+        fFilter.type = 'lowpass';
+        fFilter.frequency.setValueAtTime(1600, time);
+
+        fGain.gain.setValueAtTime(0.0001, time);
+        fGain.gain.linearRampToValueAtTime(track.fluteType === 'sawtooth' ? 0.055 : 0.095, time + 0.09);
+        fGain.gain.setValueAtTime(track.fluteType === 'sawtooth' ? 0.05 : 0.085, time + Math.max(0.12, dur - 0.14));
+        fGain.gain.linearRampToValueAtTime(0.0001, time + dur + 0.05);
+
+        fOsc.connect(fFilter);
+        fFilter.connect(fGain);
+        fGain.connect(this.musicGain);
+
+        lfo.start(time);
+        fOsc.start(time);
+        lfo.stop(time + dur + 0.08);
+        fOsc.stop(time + dur + 0.08);
+      }
+    }
+
+    // 4. Shamanic hand drum / percussion
+    const drumHit = track.drumPattern[stepInBar] || 0;
+    if (drumHit > 0) {
+      const dOsc = this.ctx.createOscillator();
+      const dGain = this.ctx.createGain();
+      dOsc.type = drumHit === 3 ? 'triangle' : 'sine';
+      const f0 = drumHit === 1 ? 115 : drumHit === 2 ? 165 : 290;
+      const f1 = drumHit === 1 ? 48 : drumHit === 2 ? 78 : 130;
+      const vol = drumHit === 1 ? 0.22 : drumHit === 2 ? 0.14 : 0.075;
+      const dDur = drumHit === 3 ? 0.09 : 0.22;
+
+      dOsc.frequency.setValueAtTime(f0, time);
+      dOsc.frequency.exponentialRampToValueAtTime(f1, time + dDur * 0.8);
+      dGain.gain.setValueAtTime(vol, time);
+      dGain.gain.exponentialRampToValueAtTime(0.001, time + dDur);
+
+      dOsc.connect(dGain);
+      dGain.connect(this.musicGain);
+      dOsc.start(time);
+      dOsc.stop(time + dDur + 0.02);
+    }
+
+    // 5. Shaker groove
+    const shakerAmp = track.shakerPattern[stepInBar] || 0;
+    if (shakerAmp > 0 && this.shakerBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.shakerBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(5200, time);
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(shakerAmp * 0.06, time);
+      sGain.gain.exponentialRampToValueAtTime(0.0005, time + 0.06);
+
+      src.connect(hp);
+      hp.connect(sGain);
+      sGain.connect(this.musicGain);
+      src.start(time);
+      src.stop(time + 0.07);
+    }
   }
 
   public startRiverAmbiance() {

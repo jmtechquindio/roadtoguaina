@@ -102,7 +102,31 @@ export default function App() {
     setHudPlayer({ ...playerRef.current });
     setGameState('PLAYING');
     soundManager.startRiverAmbiance();
+    soundManager.playMusic(levelId);
   }, []);
+
+  // Unlock Web Audio on first user interaction & sync theme music with game state
+  useEffect(() => {
+    const unlock = () => {
+      soundManager.unlockAudio();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (gameState === 'MENU') {
+      soundManager.playMusic('intro');
+    } else if (gameState === 'PLAYING') {
+      soundManager.setMusicPaused(false);
+    } else if (gameState === 'PAUSED') {
+      soundManager.setMusicPaused(true);
+    }
+  }, [gameState]);
 
   // Keyboard event handling
   useEffect(() => {
@@ -218,10 +242,12 @@ export default function App() {
 
         // 6. Check Win/Loss conditions
         if (player.health <= 0) {
+          soundManager.stopMusic();
           soundManager.playGameOver();
           soundManager.stopRiverAmbiance();
           setGameState('GAME_OVER');
         } else if (player.distanceTraveled >= currentLevel.targetDistance) {
+          soundManager.stopMusic();
           soundManager.playLevelSuccess();
           soundManager.stopRiverAmbiance();
 
