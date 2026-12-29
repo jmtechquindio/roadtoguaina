@@ -373,9 +373,57 @@ function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, time: number
     drawPiranhaShoal(ctx, obs, time);
   } else if (obs.type === 'anaconda') {
     drawAnaconda(ctx, obs, time);
+  } else if (obs.type === 'eel') {
+    drawElectricEel(ctx, obs, time);
   }
 
   ctx.restore();
+}
+
+function drawElectricEel(ctx: CanvasRenderingContext2D, obs: Obstacle, time: number) {
+  const anim = obs.animTimer || 0;
+  const isCharging = (obs.shockTimer || 0) > 1.3;
+
+  // Electric aura glow when charging or pulsing
+  const auraR = isCharging ? 32 + Math.sin(time * 28) * 5 : 22 + Math.sin(time * 10) * 3;
+  const auraGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, auraR);
+  auraGrad.addColorStop(0, isCharging ? 'rgba(56, 189, 248, 0.55)' : 'rgba(56, 189, 248, 0.22)');
+  auraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = auraGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sinuous eel body
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = -2; i <= 2; i++) {
+    const sx = Math.sin(anim + i * 1.1) * 9;
+    const sy = i * 11;
+    if (i === -2) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+
+  // Glowing cyan electric ridge
+  ctx.strokeStyle = isCharging ? '#bae6fd' : '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Tiny electric arc sparks when charging
+  if (isCharging) {
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) {
+      const a = time * 12 + k * 2.1;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+      ctx.lineTo(Math.cos(a + 0.3) * 20, Math.sin(a - 0.3) * 20);
+      ctx.stroke();
+    }
+  }
 }
 
 function drawRiverRock(ctx: CanvasRenderingContext2D, obs: Obstacle) {

@@ -72,6 +72,9 @@ export default function App() {
   const nextItemSpawnRef = useRef<number>(2.5);
   const lightningTimerRef = useRef<number>(0);
   const nextLightningRef = useRef<number>(5);
+  const lastHealthRef = useRef<number>(100);
+  const shakeTimerRef = useRef<number>(0);
+  const damageFlashRef = useRef<number>(0);
 
   // Input states
   const [inputState, setInputState] = useState({
@@ -99,6 +102,9 @@ export default function App() {
     nextSpawnTimeRef.current = 1.0;
     nextItemSpawnRef.current = 2.0;
     lightningTimerRef.current = 0;
+    lastHealthRef.current = 100;
+    shakeTimerRef.current = 0;
+    damageFlashRef.current = 0;
     setHudPlayer({ ...playerRef.current });
     setGameState('PLAYING');
     soundManager.startRiverAmbiance();
@@ -228,17 +234,28 @@ export default function App() {
         updateCollectibles(collectibles, player, currentLevel, dt, particles);
         updateParticles(particles, dt);
 
-        // 5. Weather lightning timer
+        // 5. Weather lightning timer + thunder audio
         if (currentLevel.weather === 'STORM') {
           nextLightningRef.current -= dt;
           if (nextLightningRef.current <= 0) {
             lightningTimerRef.current = 0.25;
+            shakeTimerRef.current = Math.max(shakeTimerRef.current, 0.18);
+            soundManager.playThunder();
             nextLightningRef.current = 4 + Math.random() * 5;
           }
         }
         if (lightningTimerRef.current > 0) {
           lightningTimerRef.current = Math.max(0, lightningTimerRef.current - dt);
         }
+
+        // Detect damage for screen shake + brief red vignette flash
+        if (player.health < lastHealthRef.current - 1) {
+          shakeTimerRef.current = 0.28;
+          damageFlashRef.current = 0.28;
+        }
+        lastHealthRef.current = player.health;
+        if (shakeTimerRef.current > 0) shakeTimerRef.current = Math.max(0, shakeTimerRef.current - dt);
+        if (damageFlashRef.current > 0) damageFlashRef.current = Math.max(0, damageFlashRef.current - dt);
 
         // 6. Check Win/Loss conditions
         if (player.health <= 0) {
@@ -290,7 +307,12 @@ export default function App() {
         }
       }
 
-      // Render Scene
+      // Render Scene with optional screen shake + damage flash
+      ctx.save();
+      if (shakeTimerRef.current > 0) {
+        const mag = shakeTimerRef.current * 24;
+        ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+      }
       renderGameScene({
         canvas,
         ctx,
@@ -304,6 +326,11 @@ export default function App() {
         time: now * 0.001,
         lightningTimer: lightningTimerRef.current,
       });
+      if (damageFlashRef.current > 0) {
+        ctx.fillStyle = `rgba(220, 38, 38, ${Math.min(0.32, damageFlashRef.current * 1.15)})`;
+        ctx.fillRect(-16, -16, canvas.width + 32, canvas.height + 32);
+      }
+      ctx.restore();
 
       animId = requestAnimationFrame(gameLoop);
     };
@@ -483,7 +510,19 @@ function spawnObstacle(
   obstacles: Obstacle[]
 ) {
   const riverW = riverRight - riverLeft;
-  const laneX = riverLeft + 35 + Math.random() * (riverW - 70);
+  // Fair lane picker: avoid overlapping recent obstacles near the top so a navigable channel always remains
+  let laneX = riverLeft + 38 + Math.random() * (riverW - 76);
+  const recentTop = obstacles.filter((o) => o.active && o.y < 110);
+  if (recentTop.length > 0) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = riverLeft + 38 + Math.random() * (riverW - 76);
+      const tooClose = recentTop.some((o) => Math.abs(o.x - candidate) < Math.max(92, o.radius * 3.1));
+      if (!tooClose) {
+        laneX = candidate;
+        break;
+      }
+    }
+  }
 
   // Decide if whirlpool or standard obstacle
   const isWhirlpool = Math.random() < level.whirlpoolChance;
@@ -565,6 +604,24 @@ function spawnObstacle(
         vy: 10,
         healthDamage: 25,
         animTimer: Math.random() * 5,
+      });
+    } else if (animal === 'eel') {
+      obstacles.push({
+        id: entityCounter++,
+        type: 'eel',
+        x: laneX,
+        y: -45,
+        radius: 20,
+        active: true,
+        width: 24,
+        height: 50,
+        rotation: 0,
+        rotationSpeed: 0,
+        vx: 0,
+        vy: 18,
+        healthDamage: 20,
+        animTimer: Math.random() * 5,
+        shockTimer: Math.random() * 1.2,
       });
     }
     return;

@@ -455,7 +455,40 @@ class SoundManager {
     osc.stop(t + 0.36);
   }
 
-  public playAnimalEncounter(type: 'caiman' | 'piranha' | 'anaconda') {
+  public playThunder() {
+    if (this.isMuted) return;
+    this.initContext();
+    if (!this.ctx || !this.masterGain) return;
+
+    const t = this.ctx.currentTime;
+    const dur = 1.6;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.exp(-i / (this.ctx.sampleRate * 0.55));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, t);
+    filter.frequency.exponentialRampToValueAtTime(65, t + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.45, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(t);
+  }
+
+  public playAnimalEncounter(type: 'caiman' | 'piranha' | 'anaconda' | 'eel') {
     if (this.isMuted) return;
     this.initContext();
     if (!this.ctx || !this.masterGain) return;
@@ -494,6 +527,28 @@ class SoundManager {
         osc.start(t + i * 0.06);
         osc.stop(t + i * 0.06 + 0.1);
       }
+    } else if (type === 'eel') {
+      // Electric eel crackling discharge
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(260, t);
+      osc.frequency.linearRampToValueAtTime(880, t + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(140, t + 0.24);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(680, t);
+      filter.Q.setValueAtTime(3.0, t);
+
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.28);
     } else {
       // Anaconda hiss / deep wave
       const osc = this.ctx.createOscillator();

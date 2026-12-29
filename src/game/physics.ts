@@ -350,6 +350,33 @@ export function updateObstacles(
       if (Math.random() < 0.06) {
         soundManager.playAnimalEncounter('piranha');
       }
+    } else if (obs.type === 'eel') {
+      obs.animTimer = (obs.animTimer || 0) + dt * 4.5;
+      obs.shockTimer = (obs.shockTimer || 0) + dt;
+      obs.vx = Math.sin(obs.animTimer * 0.9) * 75;
+      const dx = player.x - obs.x;
+      const dy = player.y - obs.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 140 && obs.shockTimer > 1.8) {
+        obs.shockTimer = 0;
+        soundManager.playAnimalEncounter('eel');
+        // Emit electric spark ring
+        for (let s = 0; s < 10; s++) {
+          const ang = (s / 10) * Math.PI * 2;
+          particles.push({
+            x: obs.x + Math.cos(ang) * 16,
+            y: obs.y + Math.sin(ang) * 16,
+            vx: Math.cos(ang) * 95,
+            vy: Math.sin(ang) * 95,
+            size: 3 + Math.random() * 2,
+            alpha: 1,
+            life: 0.32,
+            maxLife: 0.32,
+            color: '#38bdf8',
+            type: 'sparkle',
+          });
+        }
+      }
     } else if (obs.type === 'anaconda') {
       obs.animTimer = (obs.animTimer || 0) + dt * 2.8;
       obs.vx = Math.cos(obs.animTimer * 0.5) * 50;
@@ -410,8 +437,10 @@ export function updateObstacles(
             });
           }
 
-          if (obs.type === 'caiman' || obs.type === 'piranha_shoal') {
-            soundManager.playAnimalEncounter(obs.type === 'caiman' ? 'caiman' : 'piranha');
+          if (obs.type === 'caiman' || obs.type === 'piranha_shoal' || obs.type === 'eel') {
+            soundManager.playAnimalEncounter(
+              obs.type === 'caiman' ? 'caiman' : obs.type === 'piranha_shoal' ? 'piranha' : 'eel'
+            );
           }
         }
       }

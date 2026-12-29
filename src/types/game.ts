@@ -57,6 +57,7 @@ export type ObstacleType =
   | 'caiman'
   | 'piranha_shoal'
   | 'anaconda'
+  | 'eel'
   | 'floating_log';
 
 export interface BaseEntity {
@@ -82,7 +83,8 @@ export interface Obstacle extends BaseEntity {
   submerged?: boolean;
   submergeTimer?: number;
   animTimer?: number;
-  segments?: Array<{ x: number; y: number; angle: number }>; // for anaconda
+  shockTimer?: number;
+  segments?: Array<{ x: number; y: number; angle: number }>; // for anaconda / eel
 }
 
 export type CollectibleType = 'flower' | 'fruit' | 'shield' | 'paddle_boost' | 'dorado_fish';
